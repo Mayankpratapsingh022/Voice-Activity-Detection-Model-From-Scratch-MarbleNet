@@ -1,0 +1,218 @@
+# Voice Activity Detection Model From Scratch
+
+This repo trains a small streaming voice activity detection model from scratch. The default model is
+a causal MarbleNet-style 1D convolutional network sized for a 10-20 hour A100 run, with synthetic
+speech/noise mixing, validation, postprocessing, evals, ONNX export, and a Modal pipeline for GPU
+training.
+
+The goal is a practical VAD, not a notebook demo. The project includes the parts that matter after
+training too: threshold calibration, product-style metrics, runtime postprocessing, and privacy-safe
+session telemetry.
+
+## Install
+
+For local development:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+For CUDA training outside Modal, install the PyTorch build that matches your GPU driver. The local
+machine used to create this repo did not have `torch` or `torchaudio` installed, so only the
+pure-Python checks were run locally.
+
+## What Gets Trained
+
+The default training config is [configs/train.yaml](</Users/mayank/Work/Code/Projects/Voice Projects/VAD From scratch/configs/train.yaml>).
+
+It uses:
+
+- 16 kHz mono audio.
+- 25 ms analysis window, 10 ms hop.
+- 64 MFCC features.
+- A `4x2x96` causal MarbleNet-style model.
+- About `143k` parameters.
+- About `0.55 MB` fp32 weights.
+- About `1.71s` causal receptive field.
+- A training cap of `60k` steps or `18` wall-clock hours.
+
+Check the architecture before launching a run:
+
+```bash
+PYTHONPATH=src python3 scripts/inspect_architecture.py --config configs/train.yaml
+```
+
+Larger and smaller profiles are also included:
+
+- [configs/train_large_a100_30_40h.yaml](</Users/mayank/Work/Code/Projects/Voice Projects/VAD From scratch/configs/train_large_a100_30_40h.yaml>) for a larger A100 run.
+- [configs/train_lite.yaml](</Users/mayank/Work/Code/Projects/Voice Projects/VAD From scratch/configs/train_lite.yaml>) for smoke tests or edge-focused experiments.
+
+## Data
+
+Training uses JSONL manifests. A manifest is just an index file. It does not contain audio and does
+not download anything by itself.
+
+Each line points at one audio file:
+
+```json
+{"audio": "/data/librispeech/LibriSpeech/train-clean-100/1/2/example.flac", "duration": 3.2, "sample_rate": 16000, "segments": [{"start": 0.0, "end": 3.2, "label": "speech"}], "split": "train", "domain": "librispeech"}
+```
+
+The Modal pipeline can download the starter dataset for you:
+
+- LibriSpeech `train-clean-100` for speech.
+- LibriSpeech `dev-clean` as a validation surrogate.
+- MUSAN for music and noise.
+- RIRS_NOISES for reverb augmentation.
+
+The `full` Modal profile also downloads LibriSpeech `train-clean-360`, `train-other-500`, and
+`dev-other`.
+
+For a real product release, add a small hand-labeled product validation set. LibriSpeech dev data is
+useful for plumbing and early training checks, but it is not a substitute for audio from your target
+environment.
+
+## Modal Training
+
+The simplest path is to let Modal download the data, build manifests, train, evaluate, export ONNX,
+and download the final artifacts back into this repo.
+
+```bash
+pip install -e ".[modal]"
+modal setup
+modal volume create tiny-vad-data
+modal volume create tiny-vad-runs
+modal run modal_train.py --action pipeline --profile starter --gpu A100
+```
+
+The pipeline writes local results to:
+
+```text
+artifacts/vad_marblenet_4x2x96_a100_10_20h/
+```
+
+Expected files:
+
+- `best.pt`
+- `last.pt`
+- `model.onnx`
+- `product_gold_dev_eval.json`
+- `metrics.jsonl`
+- `config.resolved.yaml`
+
+Use the larger dataset profile when you have enough storage and time:
+
+```bash
+modal run modal_train.py --action pipeline --profile full --gpu A100
+```
+
+Resume an interrupted run:
+
+```bash
+modal run modal_train.py --action train \
+  --resume /runs/vad_marblenet_4x2x96_a100_10_20h/checkpoints/last.pt
+```
+
+More Modal notes are in [docs/modal.md](</Users/mayank/Work/Code/Projects/Voice Projects/VAD From scratch/docs/modal.md>).
+
+## Local Training
+
+If the datasets are already on disk and the manifests point at local paths:
+
+```bash
+tiny-vad-train --config configs/train.yaml
+```
+
+Resume locally:
+
+```bash
+tiny-vad-train --config configs/train.yaml \
+  --resume runs/vad_marblenet_4x2x96_a100_10_20h/checkpoints/last.pt
+```
+
+If GPU utilization is low, the bottleneck is probably audio decoding or data loading. Increase
+`train.num_workers` first, then try a larger `train.batch_size`.
+
+## Evaluation
+
+Run frame and product-style evals:
+
+```bash
+tiny-vad-eval \
+  --config configs/eval.yaml \
+  --checkpoint runs/vad_marblenet_4x2x96_a100_10_20h/checkpoints/best.pt \
+  --manifest data/manifests/product_gold_dev.jsonl
+```
+
+Calibrate thresholds on your target validation data:
+
+```bash
+tiny-vad-calibrate \
+  --checkpoint runs/vad_marblenet_4x2x96_a100_10_20h/checkpoints/best.pt \
+  --manifest data/manifests/product_gold_dev.jsonl \
+  --config configs/eval.yaml \
+  --objective f1
+```
+
+The evaluator reports regular ML metrics:
+
+- ROC-AUC, PR-AUC, EER.
+- Precision, recall, F1.
+- TPR/FPR at the selected threshold.
+
+It also reports product metrics:
+
+- `missed_utterance_rate`
+- `false_segment_rate`
+- `front_end_clipping_ms_p95`
+- `early_cutoff_ms_p95`
+- `endpoint_latency_ms_p95`
+- `fragmentation_per_utterance`
+- `false_active_seconds`
+
+These matter because a VAD can have a decent ROC curve and still be annoying in a product if it cuts
+off the first syllable, keeps too much silence, or splits one utterance into several fragments.
+
+## Export
+
+Export ONNX:
+
+```bash
+tiny-vad-export \
+  --checkpoint runs/vad_marblenet_4x2x96_a100_10_20h/checkpoints/best.pt \
+  --output runs/vad_marblenet_4x2x96_a100_10_20h/model.onnx
+```
+
+The shipped runtime artifact should include:
+
+- ONNX model.
+- Threshold config from [configs/production_thresholds.yaml](</Users/mayank/Work/Code/Projects/Voice Projects/VAD From scratch/configs/production_thresholds.yaml>).
+- Model version and postprocessor settings.
+- CPU latency report from `tiny-vad-benchmark`.
+
+## Monitoring
+
+Do not log raw audio by default. Log aggregates instead:
+
+- Speech ratio per session.
+- Segment count per minute.
+- Segment duration histogram.
+- Endpoint latency histogram.
+- Sample rate, device class, clipping proxy, RMS/SNR proxy.
+- Model version and threshold config version.
+
+`tiny_vad.telemetry.summarize_session` creates the recommended per-session telemetry payload from
+frame probabilities and emitted segments.
+
+## Checks
+
+Run the local checks:
+
+```bash
+env PYTHONPATH=src:. python3 -m unittest discover -s tests
+python3 -m compileall src tests scripts
+python3 -m py_compile modal_train.py
+```
+

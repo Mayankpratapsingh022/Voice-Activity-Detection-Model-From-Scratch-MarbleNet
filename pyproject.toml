@@ -1,0 +1,41 @@
+[project]
+name = "tiny-vad-from-scratch"
+version = "0.1.0"
+description = "Small realtime voice activity detector training, evaluation, and production monitoring toolkit."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.24",
+  "pyyaml>=6.0",
+  "torch>=2.2",
+  "torchaudio>=2.2",
+  "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6",
+]
+modal = [
+  "modal>=1.0",
+  "onnx>=1.16",
+]
+
+[project.scripts]
+tiny-vad-train = "tiny_vad.train:main"
+tiny-vad-eval = "tiny_vad.evaluate:main"
+tiny-vad-calibrate = "tiny_vad.calibrate:main"
+tiny-vad-benchmark = "tiny_vad.benchmark:main"
+tiny-vad-export = "tiny_vad.export:main"
+
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

@@ -1,0 +1,27 @@
+sample_rate: 16000
+frame_ms: 25
+hop_ms: 10
+
+features:
+  normalization: none
+
+model:
+  n_mfcc: 64
+  channels: 64
+  dropout: 0.0
+
+postprocess:
+  start_threshold: 0.55
+  end_threshold: 0.35
+  min_speech_ms: 120
+  min_silence_ms: 200
+  speech_pad_ms: 50
+  max_segment_seconds: 30
+
+metrics:
+  threshold: 0.55
+  fixed_fpr_points:
+    - 0.01
+    - 0.05
+    - 0.10
+    - 0.315

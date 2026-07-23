@@ -1,0 +1,28 @@
+version: vad_lite_default_v1
+sample_rate: 16000
+hop_ms: 10
+
+default:
+  start_threshold: 0.55
+  end_threshold: 0.35
+  min_speech_ms: 120
+  min_silence_ms: 200
+  speech_pad_ms: 50
+  max_segment_seconds: 30
+
+telephony_8khz:
+  start_threshold: 0.60
+  end_threshold: 0.40
+  min_speech_ms: 160
+  min_silence_ms: 260
+  speech_pad_ms: 60
+  max_segment_seconds: 30
+
+farfield_noisy:
+  start_threshold: 0.48
+  end_threshold: 0.30
+  min_speech_ms: 140
+  min_silence_ms: 300
+  speech_pad_ms: 80
+  max_segment_seconds: 30
+

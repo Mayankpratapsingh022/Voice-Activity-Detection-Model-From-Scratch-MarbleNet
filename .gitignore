@@ -1,0 +1,73 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyre/
+.hypothesis/
+.coverage
+coverage.xml
+htmlcov/
+
+# Virtual environments and local tooling
+.venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+.python-version
+.DS_Store
+
+# Build and package output
+build/
+dist/
+*.egg-info/
+*.egg
+pip-wheel-metadata/
+
+# IDE/editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Local datasets and generated manifests
+data/
+datasets/
+downloads/
+
+# Training outputs
+runs/
+artifacts/
+checkpoints/
+logs/
+wandb/
+lightning_logs/
+tensorboard/
+
+# Model/export artifacts
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.torchscript
+*.safetensors
+
+# Audio archives and bulky media
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.flac
+*.wav
+*.mp3
+*.m4a
+*.ogg
+
+# Modal/local runtime scratch
+.modal/
+modal-volume-*/
+
