@@ -5,6 +5,7 @@ import json
 import math
 import time
 from pathlib import Path
+from typing import Callable
 
 import torch
 from torch.nn import functional as F
@@ -29,7 +30,11 @@ def main() -> None:
     train(load_yaml(args.config), resume=args.resume)
 
 
-def train(config: dict, resume: str | None = None) -> None:
+def train(
+    config: dict,
+    resume: str | None = None,
+    checkpoint_callback: Callable[[Path], None] | None = None,
+) -> None:
     set_seed(int(config.get("seed", 1337)))
     device = resolve_device()
 
@@ -140,7 +145,7 @@ def train(config: dict, resume: str | None = None) -> None:
                 if valid["valid_f1"] > best_f1:
                     best_f1 = valid["valid_f1"]
                     _save_checkpoint(
-                        ckpt_dir / "best.pt",
+                        path := ckpt_dir / "best.pt",
                         model,
                         config,
                         global_step,
@@ -149,10 +154,11 @@ def train(config: dict, resume: str | None = None) -> None:
                         scaler=scaler,
                         best_f1=best_f1,
                     )
+                    _after_checkpoint(path, checkpoint_callback)
 
             if global_step % int(config["train"].get("save_every", 5000)) == 0:
                 _save_checkpoint(
-                    ckpt_dir / f"step_{global_step}.pt",
+                    path := ckpt_dir / f"step_{global_step}.pt",
                     model,
                     config,
                     global_step,
@@ -161,6 +167,18 @@ def train(config: dict, resume: str | None = None) -> None:
                     scaler=scaler,
                     best_f1=best_f1,
                 )
+                _after_checkpoint(path, checkpoint_callback)
+                _save_checkpoint(
+                    path := ckpt_dir / "last.pt",
+                    model,
+                    config,
+                    global_step,
+                    optimizer=optimizer,
+                    scheduler=scheduler,
+                    scaler=scaler,
+                    best_f1=best_f1,
+                )
+                _after_checkpoint(path, checkpoint_callback)
 
             if max_steps > 0 and global_step >= max_steps:
                 done = True
@@ -184,7 +202,7 @@ def train(config: dict, resume: str | None = None) -> None:
             if valid["valid_f1"] > best_f1:
                 best_f1 = valid["valid_f1"]
                 _save_checkpoint(
-                    ckpt_dir / "best.pt",
+                    path := ckpt_dir / "best.pt",
                     model,
                     config,
                     global_step,
@@ -193,13 +211,14 @@ def train(config: dict, resume: str | None = None) -> None:
                     scaler=scaler,
                     best_f1=best_f1,
                 )
+                _after_checkpoint(path, checkpoint_callback)
         else:
             f1 = _quick_train_eval(model, feature_extractor, loader, device)
             append_jsonl(run_dir / "metrics.jsonl", {"step": global_step, "epoch": epoch + 1, "train_sample_f1": f1})
             if f1 > best_f1:
                 best_f1 = f1
                 _save_checkpoint(
-                    ckpt_dir / "best.pt",
+                    path := ckpt_dir / "best.pt",
                     model,
                     config,
                     global_step,
@@ -208,12 +227,13 @@ def train(config: dict, resume: str | None = None) -> None:
                     scaler=scaler,
                     best_f1=best_f1,
                 )
+                _after_checkpoint(path, checkpoint_callback)
 
         if done:
             break
 
     _save_checkpoint(
-        ckpt_dir / "last.pt",
+        path := ckpt_dir / "last.pt",
         model,
         config,
         global_step,
@@ -222,6 +242,7 @@ def train(config: dict, resume: str | None = None) -> None:
         scaler=scaler,
         best_f1=best_f1,
     )
+    _after_checkpoint(path, checkpoint_callback)
 
 
 @torch.no_grad()
@@ -329,6 +350,11 @@ def _save_checkpoint(
             indent=2,
             sort_keys=True,
         )
+
+
+def _after_checkpoint(path: Path, checkpoint_callback) -> None:
+    if checkpoint_callback is not None:
+        checkpoint_callback(path)
 
 
 if __name__ == "__main__":

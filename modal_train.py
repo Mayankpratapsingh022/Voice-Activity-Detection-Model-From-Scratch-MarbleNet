@@ -30,15 +30,16 @@ image = (
         "torch==2.8.0",
         "torchaudio==2.8.0",
     )
-    .add_local_dir("src", str(PROJECT_ROOT / "src"))
-    .add_local_dir("configs", str(PROJECT_ROOT / "configs"))
-    .add_local_dir("scripts", str(PROJECT_ROOT / "scripts"))
     .env(
         {
             "PYTHONPATH": str(PROJECT_ROOT / "src"),
             "TOKENIZERS_PARALLELISM": "false",
+            "PYTHONWARNINGS": "ignore:.*torchaudio.*:UserWarning,ignore:.*TorchAudio.*:UserWarning,ignore:.*torio.*:UserWarning",
         }
     )
+    .add_local_dir("src", str(PROJECT_ROOT / "src"))
+    .add_local_dir("configs", str(PROJECT_ROOT / "configs"))
+    .add_local_dir("scripts", str(PROJECT_ROOT / "scripts"))
 )
 
 app = modal.App(APP_NAME)
@@ -103,7 +104,11 @@ def train_remote(
     config = _load_modal_config(config_path)
     resolved_resume = _rewrite_path_for_modal(resume) if resume else None
     try:
-        train(config, resume=str(resolved_resume) if resolved_resume else None)
+        train(
+            config,
+            resume=str(resolved_resume) if resolved_resume else None,
+            checkpoint_callback=lambda path: runs_volume.commit(),
+        )
     finally:
         runs_volume.commit()
 
@@ -204,6 +209,7 @@ def main(
     skip_download: bool = False,
     local_output: str = "artifacts",
     download_artifacts: bool = True,
+    dry_run: bool = False,
 ) -> None:
     """Run Modal helpers.
 
@@ -224,8 +230,13 @@ def main(
         _assert_data_ready(data_report)
         print(json.dumps(data_report, indent=2, sort_keys=True))
 
+        if dry_run:
+            print(json.dumps({"status": "dry_run_complete", "gpu_training_started": False}, indent=2, sort_keys=True))
+            return
+
         print("Step 3/5: training on Modal GPU...")
-        train_result = train_remote.with_options(gpu=gpu).remote(config, resume or None)
+        _warn_if_unsupported_gpu_override(gpu)
+        train_result = train_remote.remote(config, resume or None)
         print(json.dumps(train_result, indent=2, sort_keys=True))
 
         print("Step 4/5: evaluating best checkpoint and exporting ONNX...")
@@ -252,7 +263,8 @@ def main(
         return
     if action != "train":
         raise ValueError("action must be 'pipeline', 'download-data', 'train', 'eval-export', or 'check-data'")
-    result = train_remote.with_options(gpu=gpu).remote(config, resume or None)
+    _warn_if_unsupported_gpu_override(gpu)
+    result = train_remote.remote(config, resume or None)
     print(json.dumps(result, indent=2, sort_keys=True))
 
 
@@ -357,3 +369,18 @@ def _download_artifacts_to_local(remote_run_dir: str, local_output: str) -> Path
             check=True,
         )
     return output_dir
+
+
+def _warn_if_unsupported_gpu_override(gpu: str) -> None:
+    if gpu != "A100":
+        print(
+            json.dumps(
+                {
+                    "warning": "This Modal client path uses the statically configured train_remote GPU.",
+                    "configured_gpu": "A100",
+                    "requested_gpu": gpu,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )

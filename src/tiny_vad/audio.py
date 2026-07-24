@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import warnings
 import wave
 from pathlib import Path
 
@@ -49,7 +50,8 @@ def load_audio(path: str | Path, target_sample_rate: int = 16000):
         audio, _ = read_wav_mono(path, target_sample_rate)
         return audio
 
-    wav, sample_rate = torchaudio.load(str(path))
+    with _suppress_torchaudio_warnings():
+        wav, sample_rate = torchaudio.load(str(path))
     if wav.ndim == 2 and wav.size(0) > 1:
         wav = wav.mean(dim=0, keepdim=True)
     elif wav.ndim == 1:
@@ -57,6 +59,25 @@ def load_audio(path: str | Path, target_sample_rate: int = 16000):
     if sample_rate != target_sample_rate:
         wav = torchaudio.functional.resample(wav, sample_rate, target_sample_rate)
     return wav.squeeze(0).to(torch.float32)
+
+
+@contextlib.contextmanager
+def _suppress_torchaudio_warnings():
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*torchaudio.*", category=UserWarning)
+        warnings.filterwarnings("ignore", message=".*TorchAudio.*", category=UserWarning)
+        warnings.filterwarnings("ignore", message=".*torio.*", category=UserWarning)
+        yield
+
+
+def suppress_torchaudio_warnings():
+    return _suppress_torchaudio_warnings()
+
+
+def _apply_torchaudio_warning_filters() -> None:
+    warnings.filterwarnings("ignore", message=".*torchaudio.*", category=UserWarning)
+    warnings.filterwarnings("ignore", message=".*TorchAudio.*", category=UserWarning)
+    warnings.filterwarnings("ignore", message=".*torio.*", category=UserWarning)
 
 
 def resample_linear(audio: np.ndarray, source_rate: int, target_rate: int) -> np.ndarray:
@@ -85,4 +106,3 @@ def rms_np(audio: np.ndarray) -> float:
     if len(audio) == 0:
         return 0.0
     return float(np.sqrt(np.mean(np.square(audio, dtype=np.float64))))
-

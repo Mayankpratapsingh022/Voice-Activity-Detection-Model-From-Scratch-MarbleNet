@@ -43,7 +43,11 @@ downloads/
 runs/
 artifacts/
 checkpoints/
-logs/
+logs/*
+!logs/.gitkeep
+!logs/runpod/
+logs/runpod/*
+!logs/runpod/.gitkeep
 wandb/
 lightning_logs/
 tensorboard/
@@ -70,4 +74,3 @@ tensorboard/
 # Modal/local runtime scratch
 .modal/
 modal-volume-*/
-

@@ -2,7 +2,7 @@
 
 This repo trains a small streaming voice activity detection model from scratch. The default model is
 a causal MarbleNet-style 1D convolutional network sized for a 10-20 hour A100 run, with synthetic
-speech/noise mixing, validation, postprocessing, evals, ONNX export, and a Modal pipeline for GPU
+speech/noise mixing, validation, postprocessing, evals, ONNX export, and a RunPod pipeline for GPU
 training.
 
 The goal is a practical VAD, not a notebook demo. The project includes the parts that matter after
@@ -60,7 +60,7 @@ Each line points at one audio file:
 {"audio": "/data/librispeech/LibriSpeech/train-clean-100/1/2/example.flac", "duration": 3.2, "sample_rate": 16000, "segments": [{"start": 0.0, "end": 3.2, "label": "speech"}], "split": "train", "domain": "librispeech"}
 ```
 
-The Modal pipeline can download the starter dataset for you:
+The RunPod pipeline can download the starter dataset for you:
 
 - LibriSpeech `train-clean-100` for speech.
 - LibriSpeech `dev-clean` as a validation surrogate.
@@ -74,23 +74,24 @@ For a real product release, add a small hand-labeled product validation set. Lib
 useful for plumbing and early training checks, but it is not a substitute for audio from your target
 environment.
 
-## Modal Training
+## RunPod Training
 
-The simplest path is to let Modal download the data, build manifests, train, evaluate, export ONNX,
-and download the final artifacts back into this repo.
+The recommended path is to train inside a RunPod GPU instance with a persistent `/workspace`
+volume. Clone the repo on the pod, install the package, then run the wrapper in tmux.
 
 ```bash
-pip install -e ".[modal]"
-modal setup
-modal volume create tiny-vad-data
-modal volume create tiny-vad-runs
-modal run modal_train.py --action pipeline --profile starter --gpu A100
+cd /workspace
+git clone <your-repo-url> vad-from-scratch
+cd vad-from-scratch
+python3 -m pip install -e ".[runpod]"
+tmux new -s vad-train './scripts/run_runpod_pipeline.sh'
 ```
 
-The pipeline writes local results to:
+The pipeline downloads data, builds manifests, trains, evaluates, exports ONNX, and copies artifacts
+to:
 
 ```text
-artifacts/vad_marblenet_4x2x96_a100_10_20h/
+/workspace/vad-artifacts/vad_marblenet_4x2x96_a100_10_20h/
 ```
 
 Expected files:
@@ -102,17 +103,36 @@ Expected files:
 - `metrics.jsonl`
 - `config.resolved.yaml`
 
-Use the larger dataset profile when you have enough storage and time:
+The wrapper saves logs under `logs/runpod/` and keeps the tmux pane open if the command exits.
+
+For a dry run that does not start training:
 
 ```bash
-modal run modal_train.py --action pipeline --profile full --gpu A100
+EXTRA_ARGS="--skip-download --dry-run" tmux new -s vad-dry './scripts/run_runpod_pipeline.sh'
+```
+
+Use the larger dataset profile when the pod has enough storage:
+
+```bash
+PROFILE=full tmux new -s vad-full './scripts/run_runpod_pipeline.sh'
 ```
 
 Resume an interrupted run:
 
 ```bash
-modal run modal_train.py --action train \
-  --resume /runs/vad_marblenet_4x2x96_a100_10_20h/checkpoints/last.pt
+EXTRA_ARGS="--resume /workspace/vad-runs/vad_marblenet_4x2x96_a100_10_20h/checkpoints/last.pt --skip-download" \
+  tmux new -s vad-resume './scripts/run_runpod_pipeline.sh'
+```
+
+More RunPod notes are in [docs/runpod.md](</Users/mayank/Work/Code/Projects/Voice Projects/VAD From scratch/docs/runpod.md>).
+
+## Modal Training
+
+Modal support is still present, but RunPod is the preferred path after the workspace-disabled issue
+seen during the earlier Modal run.
+
+```bash
+tmux new -s vad-train './scripts/run_modal_pipeline.sh'
 ```
 
 More Modal notes are in [docs/modal.md](</Users/mayank/Work/Code/Projects/Voice Projects/VAD From scratch/docs/modal.md>).
@@ -213,6 +233,6 @@ Run the local checks:
 ```bash
 env PYTHONPATH=src:. python3 -m unittest discover -s tests
 python3 -m compileall src tests scripts
-python3 -m py_compile modal_train.py
+python3 -m py_compile modal_train.py runpod_train.py
+bash -n scripts/run_runpod_pipeline.sh
 ```
-

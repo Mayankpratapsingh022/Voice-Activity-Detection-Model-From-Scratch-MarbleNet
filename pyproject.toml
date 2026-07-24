@@ -21,6 +21,9 @@ modal = [
   "modal>=1.0",
   "onnx>=1.16",
 ]
+runpod = [
+  "onnx>=1.16",
+]
 
 [project.scripts]
 tiny-vad-train = "tiny_vad.train:main"

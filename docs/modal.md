@@ -96,6 +96,19 @@ and downloads the key artifacts into `artifacts/<run_name>/` in this repo:
 modal run modal_train.py --action pipeline --profile starter --gpu A100
 ```
 
+For tmux, prefer the wrapper script:
+
+```bash
+tmux new -s vad-train './scripts/run_modal_pipeline.sh'
+```
+
+It writes logs to `logs/modal/` and waits for Enter before closing the tmux pane. To pass extra Modal
+flags:
+
+```bash
+EXTRA_ARGS="--skip-download --dry-run --no-download-artifacts" tmux new -s vad-dry './scripts/run_modal_pipeline.sh'
+```
+
 The local artifact folder includes:
 
 - `best.pt`
@@ -113,11 +126,8 @@ Run on the default A100 target:
 modal run modal_train.py --action train --gpu A100
 ```
 
-Request a specific A100 size if needed:
-
-```bash
-modal run modal_train.py --action train --gpu A100-80GB
-```
+The training function is configured for A100 in `modal_train.py`. The `--gpu A100` argument is kept
+in the command for clarity, but this Modal client path does not dynamically switch GPU types.
 
 Resume after interruption:
 
@@ -151,6 +161,8 @@ Key files:
 
 - Modal Volumes need explicit commits for writes to persist; `modal_train.py` commits the runs volume
   after training exits.
+- To verify the pipeline without starting GPU training, run
+  `modal run modal_train.py --action pipeline --profile starter --skip-download --dry-run --no-download-artifacts`.
 - If GPU utilization is low, the bottleneck is likely audio decode or volume throughput. Increase
   `train.num_workers` first, then `train.batch_size`.
 - Keep `max_train_hours` in `configs/train_modal.yaml` set to the budget cap you actually want.

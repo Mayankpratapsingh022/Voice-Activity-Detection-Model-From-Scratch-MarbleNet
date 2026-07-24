@@ -4,6 +4,7 @@ import argparse
 import json
 import tarfile
 import urllib.request
+import warnings
 import zipfile
 from pathlib import Path
 from typing import Iterable
@@ -72,30 +73,35 @@ def bootstrap_openslr_vad_data(data_dir: Path, *, profile: str = "starter", skip
         _iter_librispeech_audio(librispeech_root, train_speech_splits),
         label="speech",
         domain="librispeech",
+        include_duration=False,
     )
     report["product_gold_dev"] = _write_manifest(
         manifest_dir / "product_gold_dev.jsonl",
         _iter_librispeech_audio(librispeech_root, dev_splits),
         label="speech",
         domain="librispeech-dev-surrogate",
+        include_duration=True,
     )
     report["musan_noise"] = _write_manifest(
         manifest_dir / "musan_noise_train.jsonl",
         _iter_audio_files(musan_root, ["musan/noise/**/*.wav"]),
         label="noise",
         domain="musan-noise",
+        include_duration=False,
     )
     report["musan_music"] = _write_manifest(
         manifest_dir / "musan_music_train.jsonl",
         _iter_audio_files(musan_root, ["musan/music/**/*.wav"]),
         label="music",
         domain="musan-music",
+        include_duration=False,
     )
     report["rirs"] = _write_manifest(
         manifest_dir / "rirs_train.jsonl",
         _iter_audio_files(rirs_root, ["RIRS_NOISES/simulated_rirs/**/*.wav"]),
         label="rir",
         domain="rirs-noises",
+        include_duration=False,
     )
     _write_empty_manifest(manifest_dir / "fsd50k_nonspeech_train.jsonl")
     return report
@@ -164,23 +170,32 @@ def _iter_audio_files(root: Path, patterns: Iterable[str]) -> Iterable[Path]:
         yield from sorted(root.glob(pattern))
 
 
-def _write_manifest(path: Path, files: Iterable[Path], *, label: str, domain: str) -> int:
+def _write_manifest(
+    path: Path,
+    files: Iterable[Path],
+    *,
+    label: str,
+    domain: str,
+    include_duration: bool,
+) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     count = 0
     with path.open("w", encoding="utf-8") as handle:
         for audio_path in files:
-            duration, sample_rate = _audio_info(audio_path)
             segments = []
-            if label == "speech":
-                segments.append({"start": 0.0, "end": duration, "label": "speech"})
             row = {
                 "audio": str(audio_path),
-                "duration": duration,
-                "sample_rate": sample_rate,
-                "segments": segments,
                 "split": "train",
                 "domain": domain,
             }
+            if include_duration:
+                duration, sample_rate = _audio_info(audio_path)
+                row["duration"] = duration
+                row["sample_rate"] = sample_rate
+            if label == "speech" and include_duration:
+                segments.append({"start": 0.0, "end": duration, "label": "speech"})
+            if segments:
+                row["segments"] = segments
             handle.write(json.dumps(row, sort_keys=True) + "\n")
             count += 1
     print(f"Wrote {count} rows: {path}")
@@ -196,7 +211,11 @@ def _audio_info(path: Path) -> tuple[float, int]:
     try:
         import torchaudio
 
-        info = torchaudio.info(str(path))
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=".*torchaudio.*", category=UserWarning)
+            warnings.filterwarnings("ignore", message=".*TorchAudio.*", category=UserWarning)
+            warnings.filterwarnings("ignore", message=".*torio.*", category=UserWarning)
+            info = torchaudio.info(str(path))
         return float(info.num_frames / info.sample_rate), int(info.sample_rate)
     except ModuleNotFoundError:
         if path.suffix.lower() != ".wav":
