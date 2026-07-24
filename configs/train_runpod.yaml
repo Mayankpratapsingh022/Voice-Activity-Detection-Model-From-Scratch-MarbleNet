@@ -9,6 +9,20 @@ hop_ms: 10
 features:
   normalization: none
 
+logging:
+  wandb:
+    enabled: true
+    project: vad-from-scratch
+    entity:
+    name: vad_marblenet_4x2x96_a100_10_20h
+    tags:
+      - runpod
+      - vad
+      - marblenet
+    mode: online
+    watch_model: false
+    log_model_artifacts: false
+
 manifests:
   speech:
     - /workspace/vad-data/manifests/librispeech_train.jsonl
@@ -76,4 +90,3 @@ postprocess:
   min_silence_ms: 200
   speech_pad_ms: 50
   max_segment_seconds: 30
-

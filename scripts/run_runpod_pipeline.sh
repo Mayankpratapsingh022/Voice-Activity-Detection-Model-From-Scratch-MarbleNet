@@ -8,6 +8,29 @@ RUNS_DIR="${RUNS_DIR:-/workspace/vad-runs}"
 ARTIFACT_DIR="${ARTIFACT_DIR:-/workspace/vad-artifacts}"
 LOG_DIR="${LOG_DIR:-logs/runpod}"
 EXTRA_ARGS="${EXTRA_ARGS:-}"
+REQUIRE_WANDB="${REQUIRE_WANDB:-1}"
+
+pause_if_tmux() {
+  if [[ -n "${TMUX:-}" ]]; then
+    echo
+    read -r -p "Press Enter to close this tmux pane..."
+  fi
+}
+
+if [[ "$REQUIRE_WANDB" == "1" && -z "${WANDB_API_KEY:-}" ]]; then
+  echo "WANDB_API_KEY is not set."
+  echo "Set it in the RunPod pod environment or run:"
+  echo "  export WANDB_API_KEY=your_key_here"
+  echo
+  echo "To intentionally run without W&B, use:"
+  echo "  REQUIRE_WANDB=0 ./scripts/run_runpod_pipeline.sh"
+  pause_if_tmux
+  exit 2
+fi
+
+if [[ "$REQUIRE_WANDB" != "1" ]]; then
+  export TINY_VAD_DISABLE_WANDB=1
+fi
 
 mkdir -p "$LOG_DIR"
 timestamp="$(date +"%Y%m%d-%H%M%S")"
@@ -30,10 +53,6 @@ echo
 echo "RunPod command exit code: $status" | tee -a "$log_file"
 echo "Log saved at: $log_file" | tee -a "$log_file"
 
-if [[ -n "${TMUX:-}" ]]; then
-  echo
-  read -r -p "Press Enter to close this tmux pane..."
-fi
+pause_if_tmux
 
 exit "$status"
-

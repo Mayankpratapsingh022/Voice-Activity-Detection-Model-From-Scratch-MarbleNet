@@ -5,8 +5,15 @@ repo.
 
 ## Pod Setup
 
-Use a PyTorch CUDA template if possible. The examples assume the persistent pod volume is mounted at
-`/workspace`, which is the common RunPod layout.
+Use a PyTorch CUDA template if possible. Pick an A100 80GB pod for the default config. If you want
+to save money, an L40S 48GB pod is the next best choice; if you use an RTX 4090, expect to lower
+`train.batch_size` if CUDA memory gets tight.
+
+The examples assume the persistent pod volume is mounted at `/workspace`, which is the common RunPod
+layout.
+
+Set `WANDB_API_KEY` in the RunPod pod environment before launch when possible. You can also export
+it inside the terminal before starting tmux:
 
 Inside the pod:
 
@@ -15,6 +22,7 @@ cd /workspace
 git clone <your-repo-url> vad-from-scratch
 cd vad-from-scratch
 python3 -m pip install -e ".[runpod]"
+export WANDB_API_KEY=replace_with_your_wandb_key
 ```
 
 If the image does not include system audio libraries:
@@ -41,6 +49,7 @@ The pipeline does the full job:
 - Evaluates the best checkpoint.
 - Exports ONNX.
 - Copies key artifacts to `/workspace/vad-artifacts/<run_name>/`.
+- Streams train and eval metrics to W&B under the `vad-from-scratch` project.
 
 Default output folders:
 
@@ -57,6 +66,25 @@ logs/runpod/
 ```
 
 If the command exits, the tmux pane stays open and shows the exit code plus log path.
+
+If you intentionally want to run without W&B:
+
+```bash
+REQUIRE_WANDB=0 tmux new -s vad-train './scripts/run_runpod_pipeline.sh'
+```
+
+Useful W&B metrics to watch:
+
+- `train/loss`
+- `train/lr`
+- `valid/f1`
+- `valid/precision`
+- `valid/recall`
+- `eval/roc_auc`
+- `eval/pr_auc`
+- `eval/frame_f1`
+- `product/front_end_clipping_ms_p95`
+- `product/endpoint_latency_ms_p95`
 
 ## Dry Run
 
@@ -97,4 +125,3 @@ Inspect logs:
 ls -lt logs/runpod
 tail -n 120 logs/runpod/<log-file>.log
 ```
-

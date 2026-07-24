@@ -33,6 +33,7 @@ def main() -> None:
     args = parser.parse_args()
 
     os.environ.setdefault("PYTHONPATH", str(PROJECT_ROOT / "src"))
+    os.environ.setdefault("WANDB_DIR", str(Path(args.runs_dir) / "wandb"))
     sys.path.insert(0, str(PROJECT_ROOT / "src"))
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -157,6 +158,7 @@ def evaluate_and_export(args: argparse.Namespace, checkpoint: str | None = None)
 
     onnx_output = run_dir / "model.onnx"
     export_onnx(str(checkpoint_path), str(onnx_output), frames=200)
+    _log_eval_to_wandb(train_config, run_dir, checkpoint_path, onnx_output, eval_result)
     return {
         "run_dir": str(run_dir),
         "checkpoint": str(checkpoint_path),
@@ -257,6 +259,99 @@ def _print_gpu_info() -> None:
         print("Torch/GPU inspection failed:", repr(exc))
 
 
+def _log_eval_to_wandb(
+    config: dict[str, Any],
+    run_dir: Path,
+    checkpoint_path: Path,
+    onnx_path: Path,
+    eval_result: dict[str, Any],
+) -> None:
+    wandb_config = config.get("logging", {}).get("wandb", {})
+    if _wandb_disabled_by_env() or not bool(wandb_config.get("enabled", False)):
+        return
+    try:
+        import wandb
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "W&B logging is enabled, but wandb is not installed. "
+            "Install with `pip install -e '.[runpod]'`."
+        ) from exc
+
+    run_name = config.get("run_name", "vad-run")
+    init_kwargs = {
+        "project": wandb_config.get("project", "vad-from-scratch"),
+        "name": wandb_config.get("name") or run_name,
+        "id": _wandb_run_id(wandb_config, config),
+        "config": {**config, "runpod_eval_checkpoint": str(checkpoint_path)},
+        "dir": str(run_dir),
+        "mode": os.environ.get("WANDB_MODE") or wandb_config.get("mode", "online"),
+        "tags": wandb_config.get("tags", []),
+        "resume": "allow",
+    }
+    if wandb_config.get("entity"):
+        init_kwargs["entity"] = wandb_config["entity"]
+
+    run = wandb.init(**init_kwargs)
+    try:
+        run.log(_flatten_eval_metrics(eval_result), step=_checkpoint_step(checkpoint_path))
+        if bool(wandb_config.get("log_model_artifacts", False)):
+            artifact = wandb.Artifact(f"{run_name}-model", type="model")
+            for path in (
+                checkpoint_path,
+                onnx_path,
+                run_dir / "config.resolved.yaml",
+                run_dir / "eval/product_gold_dev.json",
+            ):
+                if path.exists():
+                    artifact.add_file(str(path))
+            run.log_artifact(artifact)
+    finally:
+        run.finish()
+
+
+def _flatten_eval_metrics(eval_result: dict[str, Any]) -> dict[str, float | int]:
+    values: dict[str, float | int] = {}
+    for key, value in eval_result.get("frame", {}).items():
+        if isinstance(value, (int, float)):
+            values[f"eval/frame_{key}"] = value
+    for key in ("roc_auc", "pr_auc", "eer"):
+        value = eval_result.get(key)
+        if isinstance(value, (int, float)):
+            values[f"eval/{key}"] = value
+    for key, value in eval_result.get("tpr_at_fpr", {}).items():
+        if isinstance(value, (int, float)):
+            values[f"eval/tpr_at_fpr_{key}"] = value
+    for key, value in eval_result.get("product", {}).items():
+        if isinstance(value, (int, float)):
+            values[f"product/{key}"] = value
+    for key, value in eval_result.get("score_distribution", {}).items():
+        if isinstance(value, (int, float)):
+            values[f"score/{key}"] = value
+    return values
+
+
+def _wandb_disabled_by_env() -> bool:
+    return os.environ.get("TINY_VAD_DISABLE_WANDB", "").lower() in {"1", "true", "yes", "on"}
+
+
+def _wandb_run_id(wandb_config: dict[str, Any], config: dict[str, Any]) -> str:
+    return str(
+        wandb_config.get("id")
+        or os.environ.get("WANDB_RUN_ID")
+        or config.get("run_name", "vad-run")
+    )
+
+
+def _checkpoint_step(checkpoint_path: Path) -> int:
+    metadata_path = checkpoint_path.with_suffix(".json")
+    if not metadata_path.exists():
+        return 0
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0
+    return int(metadata.get("step", 0))
+
+
 if __name__ == "__main__":
     main()
-

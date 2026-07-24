@@ -77,13 +77,20 @@ environment.
 ## RunPod Training
 
 The recommended path is to train inside a RunPod GPU instance with a persistent `/workspace`
-volume. Clone the repo on the pod, install the package, then run the wrapper in tmux.
+volume. Use an A100 80GB pod for the default 10-20 hour config. An L40S 48GB pod is the cheaper
+fallback; use it if A100 availability is bad and reduce batch size only if CUDA memory is tight.
+
+Set `WANDB_API_KEY` in the RunPod pod environment if possible. You can also export it in the pod
+terminal before launching training. The RunPod config enables W&B by default and logs train loss,
+learning rate, validation metrics, product eval metrics, and checkpoint progress under the
+`vad-from-scratch` project.
 
 ```bash
 cd /workspace
 git clone <your-repo-url> vad-from-scratch
 cd vad-from-scratch
 python3 -m pip install -e ".[runpod]"
+export WANDB_API_KEY=replace_with_your_wandb_key
 tmux new -s vad-train './scripts/run_runpod_pipeline.sh'
 ```
 
@@ -104,6 +111,12 @@ Expected files:
 - `config.resolved.yaml`
 
 The wrapper saves logs under `logs/runpod/` and keeps the tmux pane open if the command exits.
+
+To intentionally run without W&B:
+
+```bash
+REQUIRE_WANDB=0 tmux new -s vad-train './scripts/run_runpod_pipeline.sh'
+```
 
 For a dry run that does not start training:
 

@@ -23,6 +23,7 @@ modal = [
 ]
 runpod = [
   "onnx>=1.16",
+  "wandb>=0.17",
 ]
 
 [project.scripts]

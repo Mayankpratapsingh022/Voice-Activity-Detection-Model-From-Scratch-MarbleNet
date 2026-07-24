@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import time
 from pathlib import Path
 from typing import Callable
@@ -79,6 +80,10 @@ def train(
         normalization=str(config.get("features", {}).get("normalization", "none")),
     ).to(device)
     model = build_model(config["model"]).to(device)
+    parameter_count = count_parameters(model)
+    wandb_run = _init_wandb(config, run_dir, parameter_count)
+    _wandb_watch(wandb_run, model, config)
+    _wandb_log(wandb_run, {"model/parameters": parameter_count}, step=0)
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=float(config["optimizer"].get("lr", 1e-3)),
@@ -137,11 +142,30 @@ def train(
                     "elapsed_hours": (time.perf_counter() - train_start_time) / 3600.0,
                 }
                 append_jsonl(run_dir / "metrics.jsonl", row)
-                progress.set_postfix(loss=row["loss"], params=count_parameters(model))
+                _wandb_log(
+                    wandb_run,
+                    {
+                        "train/loss": row["loss"],
+                        "train/lr": row["lr"],
+                        "time/elapsed_hours": row["elapsed_hours"],
+                    },
+                    step=global_step,
+                )
+                progress.set_postfix(loss=row["loss"], params=parameter_count)
 
             if validation and global_step % int(config["train"].get("validate_every", 1000)) == 0:
                 valid = _validate_manifest(model, feature_extractor, validation, config, device)
                 append_jsonl(run_dir / "metrics.jsonl", {"step": global_step, "epoch": epoch + 1, **valid})
+                _wandb_log(
+                    wandb_run,
+                    {
+                        "valid/f1": valid["valid_f1"],
+                        "valid/precision": valid["valid_precision"],
+                        "valid/recall": valid["valid_recall"],
+                        "valid/best_f1": max(best_f1, valid["valid_f1"]),
+                    },
+                    step=global_step,
+                )
                 if valid["valid_f1"] > best_f1:
                     best_f1 = valid["valid_f1"]
                     _save_checkpoint(
@@ -155,6 +179,7 @@ def train(
                         best_f1=best_f1,
                     )
                     _after_checkpoint(path, checkpoint_callback)
+                    _wandb_log(wandb_run, {"checkpoint/best_step": global_step, "valid/best_f1": best_f1}, step=global_step)
 
             if global_step % int(config["train"].get("save_every", 5000)) == 0:
                 _save_checkpoint(
@@ -179,8 +204,10 @@ def train(
                     best_f1=best_f1,
                 )
                 _after_checkpoint(path, checkpoint_callback)
+                _wandb_log(wandb_run, {"checkpoint/last_step": global_step}, step=global_step)
 
             if max_steps > 0 and global_step >= max_steps:
+                _wandb_log(wandb_run, {"train/stop_reason": "max_steps"}, step=global_step)
                 done = True
                 break
             if max_train_hours > 0 and (time.perf_counter() - train_start_time) >= max_train_hours * 3600.0:
@@ -193,12 +220,23 @@ def train(
                         "elapsed_hours": (time.perf_counter() - train_start_time) / 3600.0,
                     },
                 )
+                _wandb_log(wandb_run, {"train/stop_reason": "max_train_hours"}, step=global_step)
                 done = True
                 break
 
         if validation:
             valid = _validate_manifest(model, feature_extractor, validation, config, device)
             append_jsonl(run_dir / "metrics.jsonl", {"step": global_step, "epoch": epoch + 1, **valid})
+            _wandb_log(
+                wandb_run,
+                {
+                    "valid/f1": valid["valid_f1"],
+                    "valid/precision": valid["valid_precision"],
+                    "valid/recall": valid["valid_recall"],
+                    "valid/best_f1": max(best_f1, valid["valid_f1"]),
+                },
+                step=global_step,
+            )
             if valid["valid_f1"] > best_f1:
                 best_f1 = valid["valid_f1"]
                 _save_checkpoint(
@@ -212,9 +250,11 @@ def train(
                     best_f1=best_f1,
                 )
                 _after_checkpoint(path, checkpoint_callback)
+                _wandb_log(wandb_run, {"checkpoint/best_step": global_step, "valid/best_f1": best_f1}, step=global_step)
         else:
             f1 = _quick_train_eval(model, feature_extractor, loader, device)
             append_jsonl(run_dir / "metrics.jsonl", {"step": global_step, "epoch": epoch + 1, "train_sample_f1": f1})
+            _wandb_log(wandb_run, {"train_sample/f1": f1}, step=global_step)
             if f1 > best_f1:
                 best_f1 = f1
                 _save_checkpoint(
@@ -228,6 +268,7 @@ def train(
                     best_f1=best_f1,
                 )
                 _after_checkpoint(path, checkpoint_callback)
+                _wandb_log(wandb_run, {"checkpoint/best_step": global_step, "valid/best_f1": best_f1}, step=global_step)
 
         if done:
             break
@@ -243,6 +284,8 @@ def train(
         best_f1=best_f1,
     )
     _after_checkpoint(path, checkpoint_callback)
+    _wandb_log(wandb_run, {"checkpoint/final_step": global_step, "valid/best_f1": best_f1}, step=global_step)
+    _finish_wandb(wandb_run)
 
 
 @torch.no_grad()
@@ -355,6 +398,66 @@ def _save_checkpoint(
 def _after_checkpoint(path: Path, checkpoint_callback) -> None:
     if checkpoint_callback is not None:
         checkpoint_callback(path)
+
+
+def _init_wandb(config: dict, run_dir: Path, parameter_count: int):
+    wandb_config = config.get("logging", {}).get("wandb", {})
+    if _wandb_disabled_by_env() or not bool(wandb_config.get("enabled", False)):
+        return None
+    try:
+        import wandb
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "W&B logging is enabled, but wandb is not installed. "
+            "Install with `pip install -e '.[runpod]'`."
+        ) from exc
+
+    init_kwargs = {
+        "project": wandb_config.get("project", "vad-from-scratch"),
+        "name": wandb_config.get("name") or config.get("run_name", "vad-run"),
+        "id": _wandb_run_id(wandb_config, config),
+        "config": {**config, "model_parameter_count": parameter_count},
+        "dir": str(run_dir),
+        "mode": os.environ.get("WANDB_MODE") or wandb_config.get("mode", "online"),
+        "tags": wandb_config.get("tags", []),
+        "resume": "allow",
+    }
+    if wandb_config.get("entity"):
+        init_kwargs["entity"] = wandb_config["entity"]
+    return wandb.init(**init_kwargs)
+
+
+def _wandb_disabled_by_env() -> bool:
+    return os.environ.get("TINY_VAD_DISABLE_WANDB", "").lower() in {"1", "true", "yes", "on"}
+
+
+def _wandb_run_id(wandb_config: dict, config: dict) -> str:
+    return str(
+        wandb_config.get("id")
+        or os.environ.get("WANDB_RUN_ID")
+        or config.get("run_name", "vad-run")
+    )
+
+
+def _wandb_watch(wandb_run, model, config: dict) -> None:
+    if wandb_run is None or not config.get("logging", {}).get("wandb", {}).get("watch_model", False):
+        return
+    try:
+        import wandb
+    except ModuleNotFoundError:
+        return
+    wandb.watch(model, log="gradients", log_freq=int(config["train"].get("log_every", 50)))
+
+
+def _wandb_log(wandb_run, values: dict, *, step: int) -> None:
+    if wandb_run is None:
+        return
+    wandb_run.log(values, step=step)
+
+
+def _finish_wandb(wandb_run) -> None:
+    if wandb_run is not None:
+        wandb_run.finish()
 
 
 if __name__ == "__main__":

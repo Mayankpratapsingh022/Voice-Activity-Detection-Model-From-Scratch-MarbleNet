@@ -9,6 +9,10 @@ hop_ms: 10
 features:
   normalization: none
 
+logging:
+  wandb:
+    enabled: false
+
 manifests:
   speech:
     - data/manifests/librispeech_train.jsonl
