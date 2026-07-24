@@ -35,9 +35,9 @@ pip-wheel-metadata/
 *.swo
 
 # Local datasets and generated manifests
-data/
-datasets/
-downloads/
+/data/
+/datasets/
+/downloads/
 
 # Training outputs
 runs/
