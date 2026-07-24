@@ -32,6 +32,8 @@ if [[ "$REQUIRE_WANDB" != "1" ]]; then
   export TINY_VAD_DISABLE_WANDB=1
 fi
 
+export PYTHONUNBUFFERED=1
+
 mkdir -p "$LOG_DIR"
 timestamp="$(date +"%Y%m%d-%H%M%S")"
 log_file="$LOG_DIR/${ACTION}-${PROFILE}-${timestamp}.log"
@@ -40,7 +42,7 @@ echo "Writing log to: $log_file"
 echo "Command: python3 runpod_train.py --action $ACTION --profile $PROFILE --data-dir $DATA_DIR --runs-dir $RUNS_DIR --artifact-dir $ARTIFACT_DIR $EXTRA_ARGS"
 echo
 
-python3 runpod_train.py \
+python3 -u runpod_train.py \
   --action "$ACTION" \
   --profile "$PROFILE" \
   --data-dir "$DATA_DIR" \
