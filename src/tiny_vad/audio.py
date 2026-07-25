@@ -50,8 +50,14 @@ def load_audio(path: str | Path, target_sample_rate: int = 16000):
         audio, _ = read_wav_mono(path, target_sample_rate)
         return audio
 
-    with _suppress_torchaudio_warnings():
-        wav, sample_rate = torchaudio.load(str(path))
+    try:
+        with _suppress_torchaudio_warnings():
+            wav, sample_rate = torchaudio.load(str(path))
+    except (ImportError, OSError, RuntimeError):
+        if Path(path).suffix.lower() != ".wav":
+            raise
+        audio, sample_rate = read_wav_mono(path, target_sample_rate)
+        return torch.from_numpy(audio)
     if wav.ndim == 2 and wav.size(0) > 1:
         wav = wav.mean(dim=0, keepdim=True)
     elif wav.ndim == 1:

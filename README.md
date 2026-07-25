@@ -9,6 +9,26 @@ The goal is a practical VAD, not a notebook demo. The project includes the parts
 training too: threshold calibration, product-style metrics, runtime postprocessing, and privacy-safe
 session telemetry.
 
+## Published Model
+
+The first trained checkpoint is published on Hugging Face:
+
+[Mayank022/voice-activity-detection-marblenet](https://huggingface.co/Mayank022/voice-activity-detection-marblenet)
+
+The repository contains:
+
+- `best.pt`: PyTorch checkpoint selected by validation F1.
+- `last.pt`: final checkpoint from the completed RunPod training run.
+- `model.onnx`: ONNX export for deployment experiments.
+- `config.resolved.yaml`: resolved training configuration.
+- `metrics.jsonl`: training and validation logs.
+- `product_gold_dev_eval.json`: full eval output from the LibriSpeech dev surrogate set.
+- `eval_summary.json`: eval output without per-file predictions.
+
+This is a first trained model, not a production release. It is useful for integration tests,
+threshold experiments, latency checks, and collecting better evaluation data from the target product
+environment.
+
 ## Install
 
 For local development:
@@ -217,6 +237,60 @@ It also reports product metrics:
 
 These matter because a VAD can have a decent ROC curve and still be annoying in a product if it cuts
 off the first syllable, keeps too much silence, or splits one utterance into several fragments.
+
+### Current Published Checkpoint
+
+The Hugging Face checkpoint was trained with the RunPod starter profile and stopped at the 18-hour
+training cap. The best checkpoint metadata reports:
+
+- Best checkpoint step: `3996`
+- Best validation F1 during training: `0.9876853606868101`
+
+The exported eval on `product_gold_dev.jsonl` reported:
+
+- Frame precision: `1.0`
+- Frame recall: `0.9744400540628545`
+- Frame F1: `0.9870545849773711`
+- PR-AUC: `0.9999958651736498`
+- Front-end clipping p95: `50 ms`
+- Endpoint latency p95: `0 ms`
+
+Do not treat these numbers as production quality. The current eval manifest is based on LibriSpeech
+dev audio and is not a balanced product test set. In particular, ROC-AUC is not meaningful for this
+run because the dev surrogate does not contain enough realistic non-speech negatives. Product metrics
+also need to be recomputed on per-file, hand-labeled audio from the target microphones, rooms,
+languages, and noise conditions.
+
+## Local Smoke Test
+
+Install the local test dependencies, then download the Hugging Face checkpoint and run VAD on one
+audio file:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -U pip
+python3 -m pip install -e ".[runpod]"
+python3 scripts/test_vad_audio.py --audio /path/to/test.wav
+```
+
+For MP3, M4A, or phone recordings, convert to 16 kHz mono WAV first:
+
+```bash
+ffmpeg -i input.mp3 -ac 1 -ar 16000 test.wav
+python3 scripts/test_vad_audio.py --audio test.wav
+```
+
+The local smoke tests run so far:
+
+- Clean speech sample: detected nearly the whole 10.4 second clip as speech.
+- Generated silence: returned no speech segments, with mean speech probability around `0.00035`.
+- Clean speech mixed with white noise: detected speech from `0.52s` to `10.42s`.
+
+These smoke tests confirm that the checkpoint can separate clean speech from silence and remains
+active under simple added noise. They are not enough to qualify the model for production. Before
+shipping, test noise-only clips, real microphone recordings, near-field and far-field speech, clipped
+audio, background music, keyboard noise, fans, and long silence before and after speech.
 
 ## Export
 
