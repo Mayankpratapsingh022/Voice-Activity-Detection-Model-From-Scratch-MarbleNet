@@ -125,3 +125,26 @@ Inspect logs:
 ls -lt logs/runpod
 tail -n 120 logs/runpod/<log-file>.log
 ```
+
+## Upload To Hugging Face
+
+After eval/export has produced `model.onnx` and `eval/product_gold_dev.json`, upload the trained
+artifacts from the pod:
+
+```bash
+cd /workspace/Voice-Activity-Detection-Model-From-Scratch-MarbleNet
+python3 scripts/push_model_to_hf.py \
+  --repo-id YOUR_HF_USERNAME/voice-activity-detection-marblenet
+```
+
+The script prompts for your Hugging Face token unless `HF_TOKEN` is already set. It creates the repo
+if needed, stages files under `/workspace/vad-artifacts/<run_name>/`, writes `README.md` and
+`eval_summary.json`, then uploads the folder.
+
+To create the Hugging Face repo as private:
+
+```bash
+python3 scripts/push_model_to_hf.py \
+  --repo-id YOUR_HF_USERNAME/voice-activity-detection-marblenet \
+  --private
+```

@@ -22,6 +22,7 @@ modal = [
   "onnx>=1.16",
 ]
 runpod = [
+  "huggingface_hub>=0.24",
   "onnx>=1.16",
   "wandb>=0.17",
 ]

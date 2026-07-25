@@ -137,6 +137,16 @@ EXTRA_ARGS="--resume /workspace/vad-runs/vad_marblenet_4x2x96_a100_10_20h/checkp
   tmux new -s vad-resume './scripts/run_runpod_pipeline.sh'
 ```
 
+Upload the trained model to Hugging Face after eval/export finishes:
+
+```bash
+python3 scripts/push_model_to_hf.py \
+  --repo-id YOUR_HF_USERNAME/voice-activity-detection-marblenet
+```
+
+The script asks for your Hugging Face token if `HF_TOKEN` is not already set. It uploads `best.pt`,
+`last.pt`, `model.onnx`, the resolved config, metrics, eval output, and a generated model card.
+
 More RunPod notes are in [docs/runpod.md](</Users/mayank/Work/Code/Projects/Voice Projects/VAD From scratch/docs/runpod.md>).
 
 ## Modal Training
