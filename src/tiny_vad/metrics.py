@@ -46,40 +46,50 @@ def frame_metrics(
 
 
 def roc_auc(y_true: Iterable[int], y_score: Iterable[float]) -> float:
-    fpr, tpr, _ = roc_curve(y_true, y_score)
+    true, score = _as_arrays(y_true, y_score)
+    if true.size == 0 or np.unique(true).size < 2:
+        return 0.0
+    fpr, tpr, _ = _roc_curve_arrays(true, score)
     return float(np.trapezoid(tpr, fpr))
 
 
 def pr_auc(y_true: Iterable[int], y_score: Iterable[float]) -> float:
-    precision, recall, _ = pr_curve(y_true, y_score)
+    true, score = _as_arrays(y_true, y_score)
+    if true.size == 0 or not np.any(true == 1):
+        return 0.0
+    precision, recall, _ = _pr_curve_arrays(true, score)
     order = np.argsort(recall)
     return float(np.trapezoid(precision[order], recall[order]))
 
 
 def roc_curve(y_true: Iterable[int], y_score: Iterable[float]):
-    true = np.asarray(list(y_true), dtype=np.int64)
-    score = np.asarray(list(y_score), dtype=np.float64)
-    thresholds = _threshold_grid(score)
-    fprs = []
-    tprs = []
-    for threshold in thresholds:
-        metrics = frame_metrics(true, score, float(threshold))
-        fprs.append(metrics.fpr)
-        tprs.append(metrics.tpr)
-    return np.asarray(fprs), np.asarray(tprs), thresholds
+    true, score = _as_arrays(y_true, y_score)
+    return _roc_curve_arrays(true, score)
 
 
 def pr_curve(y_true: Iterable[int], y_score: Iterable[float]):
-    true = np.asarray(list(y_true), dtype=np.int64)
-    score = np.asarray(list(y_score), dtype=np.float64)
-    thresholds = _threshold_grid(score)
-    precisions = []
-    recalls = []
-    for threshold in thresholds:
-        metrics = frame_metrics(true, score, float(threshold))
-        precisions.append(metrics.precision)
-        recalls.append(metrics.recall)
-    return np.asarray(precisions), np.asarray(recalls), thresholds
+    true, score = _as_arrays(y_true, y_score)
+    return _pr_curve_arrays(true, score)
+
+
+def _roc_curve_arrays(true: np.ndarray, score: np.ndarray):
+    if true.size == 0:
+        return np.asarray([0.0]), np.asarray([0.0]), np.asarray([np.inf])
+    fps, tps, thresholds = _binary_clf_curve(true, score)
+    positives = int(np.sum(true == 1))
+    negatives = int(np.sum(true == 0))
+    fpr = _safe_divide_array(fps, negatives)
+    tpr = _safe_divide_array(tps, positives)
+    return np.r_[0.0, fpr], np.r_[0.0, tpr], np.r_[np.inf, thresholds]
+
+
+def _pr_curve_arrays(true: np.ndarray, score: np.ndarray):
+    if true.size == 0:
+        return np.asarray([0.0]), np.asarray([0.0]), np.asarray([np.inf])
+    fps, tps, thresholds = _binary_clf_curve(true, score)
+    precision = _safe_divide_array(tps, tps + fps)
+    recall = _safe_divide_array(tps, int(np.sum(true == 1)))
+    return np.r_[0.0, precision], np.r_[0.0, recall], np.r_[np.inf, thresholds]
 
 
 def equal_error_rate(y_true: Iterable[int], y_score: Iterable[float]) -> float:
@@ -149,12 +159,41 @@ def product_quality_metrics(
     }
 
 
-def _threshold_grid(score: np.ndarray) -> np.ndarray:
-    if score.size == 0:
-        return np.asarray([np.inf, -np.inf])
-    unique = np.unique(score)
-    thresholds = np.concatenate(([np.inf], unique[::-1], [-np.inf]))
-    return thresholds.astype(np.float64)
+def _as_arrays(y_true: Iterable[int], y_score: Iterable[float]) -> tuple[np.ndarray, np.ndarray]:
+    true = np.asarray(list(y_true), dtype=np.int64)
+    score = np.asarray(list(y_score), dtype=np.float64)
+    if true.shape[0] != score.shape[0]:
+        raise ValueError(
+            f"y_true and y_score must have the same length: {true.shape[0]} != {score.shape[0]}"
+        )
+    return true, score
+
+
+def _binary_clf_curve(true: np.ndarray, score: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if true.size == 0:
+        empty = np.asarray([], dtype=np.float64)
+        return empty, empty, empty
+
+    order = np.argsort(score, kind="mergesort")[::-1]
+    sorted_true = (true[order] == 1).astype(np.float64)
+    sorted_score = score[order]
+    distinct_score_indices = np.where(np.diff(sorted_score))[0]
+    threshold_indices = np.r_[distinct_score_indices, sorted_true.size - 1]
+
+    tps = np.cumsum(sorted_true)[threshold_indices]
+    fps = 1 + threshold_indices - tps
+    thresholds = sorted_score[threshold_indices]
+    return fps.astype(np.float64), tps.astype(np.float64), thresholds.astype(np.float64)
+
+
+def _safe_divide_array(numerator: np.ndarray, denominator: float | np.ndarray) -> np.ndarray:
+    denominator_array = np.asarray(denominator, dtype=np.float64)
+    return np.divide(
+        numerator,
+        denominator_array,
+        out=np.zeros_like(numerator, dtype=np.float64),
+        where=denominator_array != 0,
+    )
 
 
 def _safe_div(numerator: float, denominator: float) -> float:
@@ -169,4 +208,3 @@ def _percentile(values: list[float], percentile: int) -> float:
 
 def _overlap(a: Segment, b: Segment) -> float:
     return max(0.0, min(a.end, b.end) - max(a.start, b.start))
-
