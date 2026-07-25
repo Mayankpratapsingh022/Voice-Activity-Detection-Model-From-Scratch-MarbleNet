@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -50,7 +51,7 @@ def roc_auc(y_true: Iterable[int], y_score: Iterable[float]) -> float:
     if true.size == 0 or np.unique(true).size < 2:
         return 0.0
     fpr, tpr, _ = _roc_curve_arrays(true, score)
-    return float(np.trapezoid(tpr, fpr))
+    return _trapz(tpr, fpr)
 
 
 def pr_auc(y_true: Iterable[int], y_score: Iterable[float]) -> float:
@@ -59,7 +60,7 @@ def pr_auc(y_true: Iterable[int], y_score: Iterable[float]) -> float:
         return 0.0
     precision, recall, _ = _pr_curve_arrays(true, score)
     order = np.argsort(recall)
-    return float(np.trapezoid(precision[order], recall[order]))
+    return _trapz(precision[order], recall[order])
 
 
 def roc_curve(y_true: Iterable[int], y_score: Iterable[float]):
@@ -198,6 +199,15 @@ def _safe_divide_array(numerator: np.ndarray, denominator: float | np.ndarray) -
 
 def _safe_div(numerator: float, denominator: float) -> float:
     return float(numerator / denominator) if denominator else 0.0
+
+
+def _trapz(y: np.ndarray, x: np.ndarray) -> float:
+    trapezoid = getattr(np, "trapezoid", None)
+    if trapezoid is not None:
+        return float(trapezoid(y, x))
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="`trapz` is deprecated", category=DeprecationWarning)
+        return float(np.trapz(y, x))
 
 
 def _percentile(values: list[float], percentile: int) -> float:

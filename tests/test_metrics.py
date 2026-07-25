@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from tiny_vad.metrics import (
     equal_error_rate,
@@ -19,6 +20,10 @@ class MetricsTest(unittest.TestCase):
 
     def test_roc_auc_perfect(self):
         self.assertAlmostEqual(roc_auc([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9]), 1.0)
+
+    def test_auc_falls_back_for_old_numpy(self):
+        with patch("tiny_vad.metrics.np.trapezoid", None, create=True):
+            self.assertAlmostEqual(roc_auc([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9]), 1.0)
 
     def test_ranking_metrics_accept_generators(self):
         labels = [0, 1, 0, 1, 1, 0]
